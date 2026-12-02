@@ -26,6 +26,24 @@ class D3Solver
 public:
   using comm_type = Teuchos::MpiComm<int>;
 
+  // Kokkos default types
+  using NO = Kokkos::DefaultHostExecutionSpace;
+  using execution_space = typename NO::execution_space;
+  using memory_space = typename NO::memory_space;
+  using device_t = Kokkos::Device<execution_space, memory_space>;
+
+  // Kokkos backend
+  using dense_matrix = Kokkos::View<SC**, Kokkos::LayoutLeft, device_t>;
+  using crsmat_t = KokkosSparse::CrsMatrix<SC, int, device_t>;
+  using mv_view_t = Kokkos::View<SC**, Kokkos::LayoutLeft, device_t>;
+  using graph_t = typename crsmat_t::StaticCrsGraphType;
+  using rowmap_view_t = typename graph_t::row_map_type::non_const_type;
+  using colind_view_t = typename graph_t::entries_type::non_const_type;
+  using values_view_t = typename crsmat_t::values_type::non_const_type;
+  using UnmanagedScalar1DViewType = Kokkos::View<SC*,  Kokkos::HostSpace, Kokkos::MemoryUnmanaged>;
+  using UnmanagedScalar2DViewType = Kokkos::View<SC**, Kokkos::HostSpace, Kokkos::MemoryUnmanaged>;
+
+public:
   D3Solver(MPI_Comm commIn);
   ~D3Solver();
 
@@ -53,7 +71,23 @@ public:
   
  private:
   inline double clockIt() const;
-
+  inline void printDenseMatrix(const bool sparse_out, const std::string header, const int id, const mv_view_t Mat) const;
+  inline void printDenseSquareMatrix(const bool sparse_out, const std::string header, const int id, const size_t n, const SC *Mat) const;
+  inline void printXB(const std::string header, const int id,
+                      const std::vector<SC> &X, const std::vector<SC> &B = {}) const;
+  inline void printXB(const std::string header, const int id,
+                      const mv_view_t &X, const mv_view_t &B) const;
+  inline void printIntVec(const std::string header, const int id,
+                          const std::vector<int> &X, const std::vector<int> &B = {}) const;
+  inline void printIntView(const std::string header, const int id,
+                           const Kokkos::View<int*> &X) const;
+  inline void printSparseMatrix(const std::string header, const int id,
+                                const rowmap_view_t rowmap, const colind_view_t colind, const values_view_t values) const;
+  inline void printSparseMatrix(const std::string header, const int id,
+                                const std::vector<int> &rowmap, const std::vector<int> &colind,
+                                const std::vector<SC> &values = {}) const;
+  inline void printGlobalGraph(const std::string header, const int id,
+                               const std::vector<GS> &rowmap, const std::vector<GO> &colind) const;
   
   int getLocalID_col(const int gID,
                      const std::vector<int> & vec) const;
@@ -382,23 +416,6 @@ private:
   std::vector<int> rowBeginSub, columnsSub, my_send_PIDs_sub, my_recv_PIDs_sub,
     my_send_PIDs_rhs, my_recv_PIDs_rhs, old_to_new_indices, n1a, n2a;
   std::vector<std::string> node_names;
-
-  // Kokkos default types
-  using NO = Kokkos::DefaultHostExecutionSpace;
-  using execution_space = typename NO::execution_space;
-  using memory_space = typename NO::memory_space;
-  using device_t = Kokkos::Device<execution_space, memory_space>;
-
-  // Kokkos backend
-  using dense_matrix = Kokkos::View<SC**, Kokkos::LayoutLeft, device_t>;
-  using crsmat_t = KokkosSparse::CrsMatrix<SC, int, device_t>;
-  using mv_view_t = Kokkos::View<SC**, Kokkos::LayoutLeft, device_t>;
-  using graph_t = typename crsmat_t::StaticCrsGraphType;
-  using rowmap_view_t = typename graph_t::row_map_type::non_const_type;
-  using colind_view_t = typename graph_t::entries_type::non_const_type;
-  using values_view_t = typename crsmat_t::values_type::non_const_type;
-  using UnmanagedScalar1DViewType = Kokkos::View<SC*,  Kokkos::HostSpace, Kokkos::MemoryUnmanaged>;
-  using UnmanagedScalar2DViewType = Kokkos::View<SC**, Kokkos::HostSpace, Kokkos::MemoryUnmanaged>;
 
   const std::vector<GS> *rowBeginPtr;
   const std::vector<GO> *columnsPtr;

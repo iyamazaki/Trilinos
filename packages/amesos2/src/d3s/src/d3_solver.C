@@ -37,8 +37,6 @@ D3Solver<SC,GO,GS>::D3Solver(MPI_Comm commIn)
   comm = Teuchos::rcp(new comm_type (commIn));
   myPID = comm->getRank();
   numProcs = comm->getSize();
-  ThrowAssert(true, numProcs > 1, "d3_solver currently must be run on at least 2 MPI processes");
-
   num_threads = 1;
 
   // option to enhance stability of interior solver
@@ -145,18 +143,6 @@ void D3Solver<SC,GO,GS>::getGraphForMetis(const std::vector<GS> & rowBegin,
     int *iwork = const_cast <int*> (workspace.data());
     if (matching_option == 1) {
       // Compute max-cardinarity matching for col-permutation
-      /*if (sort_columns_before_matching) {
-        ns_sorted.resize(nnz, 0);
-        for (int i=0; i<numRows; i++) {
-          const int num_cols = rowBegin[i+1] - rowBegin[i];
-          int index = rowBegin[i];
-          for (int j=0; j<num_cols; j++) sortedCols[j] = columnsMetis[index++];
-          std::sort(sortedCols.begin(), sortedCols.begin() + num_cols);
-          index = rowBegin[i];
-          for (int j=0; j<num_cols; j++) columns_sorted[index++] = sortedCols[j];
-        }
-        row_idx = const_cast <int*> (columns_sorted.data());
-      }*/
       if constexpr (std::is_same_v<GS, int> && std::is_same_v<GO, int>) {
         // can directly type-cast
         GS *col_ptr = const_cast <GS*> (rowBegin.data());
@@ -199,17 +185,8 @@ void D3Solver<SC,GO,GS>::getGraphForMetis(const std::vector<GS> & rowBegin,
 //#define MATRIX_OUT
 #ifdef MATRIX_OUT
   {
-    FILE *fp = fopen("match.dat", "w");
-    for (int i=0; i<numRows; i++) fprintf(fp,"%d %d\n",rowperm[i],irowperm[i]);
-    fclose(fp);
-  }
-  {
-    FILE *fp = fopen("G.dat", "w");
-    for (int i=0; i<numRows; i++) {
-      for (int k=rowBegin[i]; k<rowBegin[i+1]; k++)
-        fprintf(fp,"%d %d\n",i,columns[k]);
-    }
-    fclose(fp);
+    printIntVec("match", -1, rowperm, irowperm);
+    printGlobalGraph("G", -1, rowBegin, columns);
   }
 #endif
   // remove edges to self (row or col matching is incorporated)
@@ -230,12 +207,7 @@ void D3Solver<SC,GO,GS>::getGraphForMetis(const std::vector<GS> & rowBegin,
   columnsG.resize(numTerms);
 #ifdef MATRIX_OUT
   {
-    FILE *fp = fopen("G_2.dat", "w");
-    for (int i=0; i<numRows; i++) {
-      for (int k=rowBeginG[i]; k<rowBeginG[i+1]; k++)
-        fprintf(fp,"%d %d\n",i,columnsG[k]);
-    }
-    fclose(fp);
+    printGlobalGraph("G_2", -1, rowBeginG, columnsG);
   }
 #endif
   // next, make sure graph is symmetric
@@ -289,11 +261,9 @@ void D3Solver<SC,GO,GS>::getGraphForMetis(const std::vector<GS> & rowBegin,
     index = rowBeginMetis[i];
     for (int j=0; j<num_cols; j++) columnsMetis[index++] = sortedCols[j];
   }
-  if (num_additional_edges > 0) {
-    if (msg_level > 0) {
-      std::cout << "number of additional edges added to graph for Metis = "
-                << num_additional_edges << std::endl;
-    }
+  if (msg_level > 0) {
+    std::cout << "number of additional edges added to graph for Metis = "
+              << num_additional_edges << std::endl;
   }
 }
 
@@ -639,71 +609,70 @@ int D3Solver<SC,GO,GS>::getRowSubIDs(const std::vector<GS> & rowBegin, // origin
     // Prepar graph for calling Metis
     getGraphForMetis(rowBeginRoot, columnsRoot, permMatching, ipermMatching,
                      rowBeginMetis, columnsMetis, additional_edges);
-    // setting Metis parameters
-    idx_t* vwgt = nullptr;
-    std::vector<idx_t> options(METIS_NOPTIONS), perm(numRows), iperm(numRows), sizes(2*numProcSolver);
-    int info = METIS_SetDefaultOptions(options.data());
-    ThrowAssert(true, info == METIS_OK, "METIS_SetDefaultOptions failed");
-    options[METIS_OPTION_SEED] = 1; // to keep it deterministic
-    if (matching_option == 0) {
-      // to improve load-balance
-      options[METIS_OPTION_UFACTOR] = 10;
-      //options[METIS_OPTION_NITER] = 20; // default = 10
-      //options[METIS_OPTION_NSEPS] = 10; // default = 1
-      //options[METIS_OPTION_RTYPE] = METIS_RTYPE_SEP2SIDED; // this seems to up residual norm?
-      if (false) { // this makes separator huge?
-        vwgt = (idx_t*)malloc(numRows * sizeof(idx_t));
-        for (int i = 0; i <numRows; i++) vwgt[i] = (rowBeginRoot[i+1]-rowBeginRoot[i]);
+    // Get partitions
+    std::vector<idx_t> perm(numRows), iperm(numRows), sizes(2*numProcSolver);
+    if (numProcs > 1) {
+      // setting Metis parameters
+      idx_t* vwgt = nullptr;
+      std::vector<idx_t> options(METIS_NOPTIONS);
+      int info = METIS_SetDefaultOptions(options.data());
+      ThrowAssert(true, info == METIS_OK, "METIS_SetDefaultOptions failed");
+      options[METIS_OPTION_SEED] = 1; // to keep it deterministic
+      if (matching_option == 0) {
+        // to improve load-balance
+        options[METIS_OPTION_UFACTOR] = 10;
+        //options[METIS_OPTION_NITER] = 20; // default = 10
+        //options[METIS_OPTION_NSEPS] = 10; // default = 1
+        //options[METIS_OPTION_RTYPE] = METIS_RTYPE_SEP2SIDED; // this seems to up residual norm?
+        if (false) { // this makes separator huge?
+          vwgt = (idx_t*)malloc(numRows * sizeof(idx_t));
+          for (int i = 0; i <numRows; i++) vwgt[i] = (rowBeginRoot[i+1]-rowBeginRoot[i]);
+        }
       }
-    }
 
-    // calling Metis
-    if (false) {
-      // sort for debugging
-      std::vector<int> sortedCols(numRows);
-      std::vector<idx_t> columnsSorted(columnsMetis.size());
-      for (int i=0; i<numRows; i++) {
-        const int num_cols = rowBeginMetis[i+1] - rowBeginMetis[i];
-        int index = rowBeginMetis[i];
-        for (int j=0; j<num_cols; j++) sortedCols[j] = columnsMetis[index++];
-        std::sort(sortedCols.begin(), sortedCols.begin() + num_cols);
-        index = rowBeginMetis[i];
-        for (int j=0; j<num_cols; j++) columnsSorted[index++] = sortedCols[j];
+      // calling Metis
+      if (false) {
+        // sort for debugging
+        std::vector<int> sortedCols(numRows);
+        std::vector<idx_t> columnsSorted(columnsMetis.size());
+        for (int i=0; i<numRows; i++) {
+          const int num_cols = rowBeginMetis[i+1] - rowBeginMetis[i];
+          int index = rowBeginMetis[i];
+          for (int j=0; j<num_cols; j++) sortedCols[j] = columnsMetis[index++];
+          std::sort(sortedCols.begin(), sortedCols.begin() + num_cols);
+          index = rowBeginMetis[i];
+          for (int j=0; j<num_cols; j++) columnsSorted[index++] = sortedCols[j];
+        }
+        info = METIS_NodeNDP(numRows, rowBeginMetis.data(), columnsSorted.data(), vwgt,
+                             numProcSolver, options.data(), perm.data(), iperm.data(),
+                             sizes.data());
+      } else {
+        info = METIS_NodeNDP(numRows, rowBeginMetis.data(), columnsMetis.data(), vwgt,
+                             numProcSolver, options.data(), perm.data(), iperm.data(),
+                             sizes.data());
       }
-      info = METIS_NodeNDP(numRows, rowBeginMetis.data(), columnsSorted.data(), vwgt,
-                           numProcSolver, options.data(), perm.data(), iperm.data(), 
-                           sizes.data());
+      if (info != METIS_OK) {
+        printf( " METIS_NodeNDP failed with info = %d\n",info );
+        r_val = -1;
+      }
+      if(vwgt != nullptr) free(vwgt);
+      #ifdef MATRIX_OUT
+      {
+        printIntVec("size_metis", -1, sizes);
+        printIntVec("p_metis", -1, perm, iperm);
+        printSparseMatrix("G_Metis", -1, rowBeginMetis, columnsMetis);
+      }
+      if (matching_option) {
+        printGlobalGraph("G_original", -1, rowBeginRoot, columnsRoot);
+      }
+      #endif
     } else {
-      info = METIS_NodeNDP(numRows, rowBeginMetis.data(), columnsMetis.data(), vwgt,
-                           numProcSolver, options.data(), perm.data(), iperm.data(), 
-                           sizes.data());
-    }
-    if (info != METIS_OK) r_val = -1;
-    if(vwgt != nullptr) free(vwgt);
-    #ifdef MATRIX_OUT
-    {
-      FILE *fp = fopen("G_Metis.dat", "w");
-      for (int i=0; i<numRows; i++) {
-        for (int k=rowBeginMetis[i]; k<rowBeginMetis[i+1]; k++)
-          fprintf(fp,"%d %d\n",columnsMetis[k],i);
+      for (int i=0; i < numRows; i++) {
+        perm[i] = iperm[i] = i;
       }
-      fclose(fp);
+      sizes[0] = numRows;
+      sizes[1] = 0;
     }
-    if (matching_option) {
-      printf("\n");
-      for (int i=0; i<2*numProcSolver; i++) printf("%d\n",sizes[i]);
-      FILE *fp = fopen("p_metis.dat", "w");
-      for (int i=0; i<numRows; i++) fprintf(fp, "%d %d %d\n",i,perm[i],iperm[i] );
-      fclose(fp);
-
-      fp = fopen("G_orig.dat", "w");
-      for (int i=0; i<numRows; i++) {
-        for (int k=rowBeginRoot[i]; k<rowBeginRoot[i+1]; k++)
-          fprintf(fp,"%d %d\n",i,columnsRoot[k]);
-      }
-      fclose(fp);
-    }
-    #endif
     if (r_val == 0) {
       int lowerIndex = 2*numProcSolver - 2;
       int numSepLevel(1), interfaceSize(0);
@@ -754,17 +723,11 @@ int D3Solver<SC,GO,GS>::getRowSubIDs(const std::vector<GS> & rowBegin, // origin
       extractRowSubIDs(node_begin, node_sub_id, iperm, rowSubIDs);
       #ifdef MATRIX_OUT
       {
-        FILE *fp = fopen("rowperm.dat", "w");
-        for (int i=0; i<numRows; i++) {
-          fprintf(fp,"%d %d %d\n",i,permMatching[i],ipermMatching[i]);
-        }
-        fclose(fp);
+        printIntVec("rowperm", -1, permMatching, ipermMatching);
       }
       #endif
       // Checking (to make sure each iterior is not connected to another interior)
       r_val = checkRowSubIDs(rowSubIDs, permMatching, rowBeginRoot, columnsRoot);
-    } else {
-      printf( " METIS_NodeNDP failed with info = %d\n",info );
     }
     if (r_val == 0) {
       get_separators(rowSubIDs, sepIDs, sepBegin, sepRows);
@@ -996,14 +959,7 @@ void D3Solver<SC,GO,GS>::phase1(const std::vector<GS> & rowBegin,
   //    after symmetrization, no matching nor ND applied
 #ifdef MATRIX_OUT
   {
-    char filename[100];
-    sprintf(filename, "lG_%d.dat", myPID);
-    FILE *fp = fopen(filename, "w");
-    for (int i=0; i<numRows; i++) {
-      for (int k=rowBegin[i]; k<rowBegin[i+1]; k++)
-        fprintf(fp,"%d %d\n",i,columns[k]);
-    }
-    fclose(fp);
+    printGlobalGraph("lG_", myPID, rowBegin, columns);
   }
 #endif
   for (int i=0; i<numRows; i++) {
@@ -1941,14 +1897,16 @@ int D3Solver<SC,GO,GS>::initialize(const std::vector<GS> & rowBegin_in,
     }
   }
   int r_val = 0;
-  startGID = startGID_in;
-  numProcSolver = setNumProcSolver(numProcSolver_in);
-  num_level = std::log2(numProcSolver);
-  numRows_proc = rowBegin_in.size() - 1;
-  getProcName();
-  // call METIS to get nested-dissection
-  r_val = getRowSubIDs(rowBegin_in, columns_in);
-  Teuchos::reduceAll<int,int>(*comm, Teuchos::REDUCE_MIN, 1, &r_val, &r_val);
+  {
+    startGID = startGID_in;
+    numProcSolver = setNumProcSolver(numProcSolver_in);
+    num_level = std::log2(numProcSolver);
+    numRows_proc = rowBegin_in.size() - 1;
+    getProcName();
+    // call METIS to get nested-dissection
+    r_val = getRowSubIDs(rowBegin_in, columns_in);
+    Teuchos::reduceAll<int,int>(*comm, Teuchos::REDUCE_MIN, 1, &r_val, &r_val);
+  }
   if (r_val !=0) return r_val;
 
   // rowBeginPtr (after symmetrization of the original matrix)
@@ -1963,7 +1921,7 @@ int D3Solver<SC,GO,GS>::initialize(const std::vector<GS> & rowBegin_in,
   const int num_rows_sub = rowBeginSub.size() - 1;
   resize_vectors();
 
-  // calling Pardiso Initialize
+  // calling Initialize for local subdomain solver
   double startTime = clockIt();
   if (num_rows_sub > 0) {
     // at this point the matrix is structurally symmetric by construction
@@ -1971,14 +1929,7 @@ int D3Solver<SC,GO,GS>::initialize(const std::vector<GS> & rowBegin_in,
     sort_and_add_zero_diags(rowBeginSub, columnsSub);
 #ifdef MATRIX_OUT
     {
-      char filename[100];
-      sprintf(filename, "lT_%d.dat", myPID);
-      FILE *fp = fopen(filename, "w");
-      for (int i=0; i<num_rows_sub; i++) {
-        for (int k=rowBeginSub[i]; k<rowBeginSub[i+1]; k++)
-          fprintf(fp,"%d %d\n",i,columnsSub[k]);
-      }
-      fclose(fp);
+      printSparseMatrix("lT_", myPID, rowBeginSub, columnsSub);
     }
 #endif
     {
@@ -2002,11 +1953,10 @@ int D3Solver<SC,GO,GS>::initialize(const std::vector<GS> & rowBegin_in,
           amesos2_solver = Amesos2::create<crsmat_t, mv_view_t>(solvername, Teuchos::rcpFromRef(crsmat));
 
           // Set amesos2 parameters
-          {
-            Teuchos::ParameterList amesos2Params;
-            amesos2Params.setName("Amesos2");
-            Teuchos::ParameterList& solver_params = amesos2Params.sublist(solvername);
-
+          Teuchos::ParameterList amesos2Params;
+          amesos2Params.setName("Amesos2");
+          Teuchos::ParameterList& solver_params = amesos2Params.sublist(solvername);
+          if (numProcs > 1) {
             // partial-factorization
             solver_params.set("PartialFacto", 2);
             // schur_part
@@ -2017,12 +1967,11 @@ int D3Solver<SC,GO,GS>::initialize(const std::vector<GS> & rowBegin_in,
             // schur_out
             //  = storage for output Schur
             solver_params.set("SchurOut", (SC*)S_view.data());
-            if (msg_level > 0) {
-              //solver_params.set("verbose", (myPID == 0));
-              solver_params.set("verbose", (myPID == 1));
-            }
             if (debug_level_interior > 0) {
               solver_params.set("DebugLevel", (myPID == 0 ? debug_level_interior : 0));
+            }
+            if (msg_level > 0) {
+              solver_params.set("verbose", (myPID == 0));
             }
             if (solvername == "ShyLUBasker") {
               solver_params.set("run_nd_on_leaves",  false);
@@ -2038,8 +1987,16 @@ int D3Solver<SC,GO,GS>::initialize(const std::vector<GS> & rowBegin_in,
               solver_params.set("IPARM(13)", 1);  // use weighted matchings
               solver_params.set("IPARM(27)", 1);  // check the matrix (can turn off later)
             }
+            // set here because schurPart is allocated in this scope
+            amesos2_solver->setParameters(Teuchos::rcpFromRef(amesos2Params));
+          } else {
+            // one MPI rank (just set verbosity)
+            if (msg_level > 0) {
+              solver_params.set("verbose", (myPID == 0));
+            }
             amesos2_solver->setParameters(Teuchos::rcpFromRef(amesos2Params));
           }
+
           // Symbolic
           amesos2_solver->symbolicFactorization();
         } else {
@@ -2284,33 +2241,25 @@ int D3Solver<SC,GO,GS>::factorize(const std::vector<SC> & values_in)
   
   #ifdef MATRIX_OUT
   {
-    char filename[100];
-    sprintf(filename, "lW_%d.dat", myPID);
-    FILE *fp = fopen(filename, "w");
-    const int num_rows_sub = rowBeginSub.size() - 1;
-    for (int i=0; i<num_rows_sub; i++) {
-      for (int k=rowBeginSub[i]; k<rowBeginSub[i+1]; k++)
-        fprintf(fp,"%d %d %.16e\n",i,columnsSub[k],valuesSub[k]);
-    }
-    fclose(fp);
+    printSparseMatrix("lW_", myPID, rowBeginSub, columnsSub, valuesSub);
   }
   #endif
   if (msg_level >= 2) output_sub_matrices(rowBeginSub, columnsSub, valuesSub);
 
+  const size_t n = rowBeginSub.size()-1;
+  const int n1 = rowsISub.size(); // interior
+  const int n2 = rowsBSub.size(); // boundary
   startTime = clockIt();
   {
     // Amesos2 numerical factorization
     Teuchos::RCP< Teuchos::Time > localTimer = Teuchos::TimeMonitor::getNewCounter ("D3S::PartialFactorization");
     Teuchos::TimeMonitor timeMonitor (*localTimer);
 
-    const size_t n = rowBeginSub.size()-1;
-    const int n1 = rowsISub.size(); // interior
-    const int n2 = rowsBSub.size(); // boundary
     if (msg_level > 0) {
       comm->barrier();
-      printf("%d: n=%d (n1=%d, n2=%d), nnz=%d\n",myPID,int(n),n1,n2,int(rowmap_view_D(n))); fflush(stdout);
+      printf("%d: n=%d (n1=%d, n2=%d), nnz=%d\n",myPID,int(n),n1,n2,int(rowmap_view_D(n1))); fflush(stdout);
       if (myPID == 0) {
-        printf( " > Amesos2:factorize\n" ); fflush(stdout);
+        printf( " > Amesos2:factorize(%s, %s)\n",solvername.c_str(), (supportedInteriorSolver(solvername) ? "supported" : "default") ); fflush(stdout);
       }
     }
     if (n > 0) {
@@ -2373,40 +2322,12 @@ int D3Solver<SC,GO,GS>::factorize(const std::vector<SC> & values_in)
             crsmat_t crsmat("CrsMatrix", n1, values_view_D, static_graph);
             #ifdef MATRIX_OUT
             {
-              char filename[250];
-              FILE *fp;
-              sprintf(filename,"A%d.dat", myPID);
-              fp = fopen(filename,"w");;
-              for (int i=0; i<n; i++) for (int k=rowBeginSub[i]; k<rowBeginSub[i+1]; k++) fprintf(fp,"%d %d %.16e\n",1+i,1+columnsSub[k],valuesSub[k]);
-              fclose(fp);
-              sprintf(filename,"D%d.dat", myPID);
-              fp = fopen(filename,"w");;
-              for (int i=0; i<n1; i++) for (int k=rowmap_view_D(i); k<rowmap_view_D(i+1); k++) fprintf(fp,"%d %d %.16e\n",1+i,1+colind_view_D(k),values_view_D(k));
-              fclose(fp);
-              sprintf(filename,"E%d.dat", myPID);
-              fp = fopen(filename,"w");;
-              for (int i=0; i<n1; i++) {
-                for (int j=0; j<n2; j++) if (E_view(i,j) != 0.0) fprintf(fp,"%d %d %.16e\n",1+i,1+j,E_view(i,j));
-              }
-              fclose(fp);
-              sprintf(filename,"F%d.dat", myPID);
-              fp = fopen(filename,"w");;
-              for (int i=0; i<n2; i++) {
-                //for (int j=0; j<n1; j++) fprintf(fp,"%.16e ",F_view(i,j));
-                //fprintf(fp,"\n");
-                for (int k=rowmap_view_F(i); k<rowmap_view_F(i+1); k++) fprintf(fp,"%d %d %.16e\n",1+i,1+colind_view_F(k),values_view_F(k));
-              }
-              fclose(fp);
-              sprintf(filename,"C%d.dat", myPID);
-              fp = fopen(filename,"w");;
-              for (int i=0; i<n2; i++) {
-                for (int j=0; j<n2; j++) if (S_view(i,j) != 0.0) fprintf(fp,"%d %d %.16e\n",1+i,1+j,S_view(i,j));
-              }
-              fclose(fp);
-              sprintf(filename,"part%d.dat", myPID);
-              fp = fopen(filename,"w");;
-              for (int i=0; i<n; i++) fprintf(fp,"%d\n",m_parts(i));
-              fclose(fp);
+              printSparseMatrix("A", myPID, rowBeginSub, columnsSub,valuesSub);
+              printSparseMatrix("D", myPID, rowmap_view_D, colind_view_D,values_view_D);
+              printSparseMatrix("F", myPID, rowmap_view_F, colind_view_F,values_view_F);
+              printDenseMatrix(true, "E", myPID, E_view);
+              printDenseMatrix(true, "C", myPID, S_view);
+              printIntView("part", myPID, m_parts);
             }
             comm->barrier();
             #endif
@@ -2425,14 +2346,7 @@ int D3Solver<SC,GO,GS>::factorize(const std::vector<SC> & values_in)
           {
             #ifdef MATRIX_OUT
             {
-              char filename[250];
-              sprintf(filename,"G%d.dat", myPID);
-              FILE *fp = fopen(filename,"w");;
-              for (int i=0; i<n1; i++) {
-                for (int j=0; j<n2; j++) fprintf(fp,"%.16e ",G_view(i,j));
-                fprintf(fp,"\n");
-              }
-              fclose(fp);
+              printDenseMatrix(false, "G", myPID, G_view);
             }
             #endif
             // S = S - H*G by SpMV (H in CRS, S and G in View)
@@ -2441,54 +2355,42 @@ int D3Solver<SC,GO,GS>::factorize(const std::vector<SC> & values_in)
             KokkosSparse::spmv("N", -1.0, crsmat, G_view, 1.0, S_view);
             #ifdef MATRIX_OUT
             {
-              char filename[250];
-              sprintf(filename,"S_A%d.dat", myPID);
-              FILE *fp = fopen(filename,"w");;
-              for (int i=0; i<n2; i++) {
-                for (int j=0; j<n2; j++) if (S_view(i,j) != 0.0) fprintf(fp,"%d %d %.16e\n",i,j,S_view(i,j));
-              }
-              fclose(fp);
+              printDenseMatrix(true, "S_A", myPID, S_view);
             }
             #endif
           }
         }
       } catch (const std::exception& e) {
         if (msg_level > 0) {
-          std::cout << "\n == D3S::initialize(" << myPID << ") caught exception from Amesos2 ==\n"
+          std::cout << "\n == D3S::factorize(" << myPID << ") caught exception from Amesos2 ==\n"
                     << e.what() << std::endl;
         }
         r_val = 1;
-      }
-      // TODO: Skip this
-      // copy Schur complement into D3S internal data-structure
-      //  + sc stores the Schur complement in *** row major **
-      sc[0].resize(n2*n2);
-      for (int i=0; i<n2; i++) {
-        for (int j=0; j<n2; j++) sc[0][j+i*n2] = S_view(i,j);
       }
     }
   }
   r_val = -std::abs(r_val); // making sure non-positive (error-code is negative)
   Teuchos::reduceAll<int,int>(*comm, Teuchos::REDUCE_MIN, 1, &r_val, &r_val);
-#ifdef MATRIX_OUT
-  {
-    char filename[250];
-    sprintf(filename,"S%d.dat", myPID);
-    FILE *fp = fopen(filename,"w");;
-    int n2 = std::sqrt(sc[0].size());
-    for (int i=0; i<n2; i++) {
-      for (int j=0; j<n2; j++) fprintf(fp,"%.16e ",sc[0][j+i*n2]);
-      fprintf(fp,"\n");
-    }
-    fclose(fp);
-  }
-#endif
   timer_interior_numeric = clockIt() - startTime;
   
-  if (r_val == 0) {
+  if (r_val == 0 && numProcs > 1) {
     Teuchos::RCP< Teuchos::Time > localTimer = Teuchos::TimeMonitor::getNewCounter ("D3S::GlobalSchurComplement");
     Teuchos::TimeMonitor timeMonitor (*localTimer);
 
+    // TODO: Skip this
+    // copy Schur complement into D3S internal data-structure
+    //  + sc stores the Schur complement in *** row major **
+    sc[0].resize(n2*n2);
+    for (int i=0; i<n2; i++) {
+      for (int j=0; j<n2; j++) sc[0][j+i*n2] = S_view(i,j);
+    }
+#ifdef MATRIX_OUT
+  {
+    printDenseSquareMatrix(true, "S", myPID, n2, sc[0].data());
+  }
+#endif
+
+    // assemble and factor the Schur complement
     int level = 0;
     while (level < num_level) {
       startTime = clockIt();
@@ -2692,13 +2594,7 @@ int D3Solver<SC,GO,GS>::solve(const std::vector<SC> & rhs,
   }
   #ifdef MATRIX_OUT
   {
-    char filename[250];
-    sprintf(filename,"RHS%d.dat", myPID);
-    FILE *fp = fopen(filename, "w");
-    for (int i=0; i<lengthRhs; i++) {
-      fprintf(fp,"%d %.16e\n",i,rhs[i]);
-    }
-    fclose(fp);
+    printXB("RHS", myPID, rhs);
   }
   #endif
   std::vector<SC> rhsRe;
@@ -2713,31 +2609,15 @@ int D3Solver<SC,GO,GS>::solve(const std::vector<SC> & rhs,
       getSubRhs(rhsRe);
       #ifdef MATRIX_OUT
       {
-        int myRank = comm->getRank ();
-        char filename[250];
-        sprintf(filename,"RHS%d_RE.dat", myRank);
-        FILE *fp = fopen(filename, "w");
-        for (int i=0; i<lengthRhs; i++) {
-          fprintf(fp,"%d %.16e\n",i,rhsRe[i]);
-        }
-        fclose(fp);
+        printXB("RHS_RE", myPID, rhsRe);
       }
       #endif
     }
   }
   #ifdef MATRIX_OUT
   {
-    char filename[250];
-    sprintf(filename,"RHS_I%d.dat", myPID);
-    FILE *fp = fopen(filename, "w");
-    for (int i=0; i<rowsISub.size(); i++) {
-      fprintf(fp,"%d %.16e\n",i,rhsI[i]);
-    }
-    fclose(fp);
-    sprintf(filename,"rowI_%d.dat", myPID);
-    fp = fopen(filename,"w");;
-    for (int i=0; i<rowsISub.size(); i++) fprintf(fp,"%d\n",rowsISub[i]);
-    fclose(fp);
+    printXB("RHS_I", myPID, rhsI);
+    printIntVec("rowI_", myPID, rowsISub);
   }
   #endif
 
@@ -2767,7 +2647,7 @@ int D3Solver<SC,GO,GS>::solve(const std::vector<SC> & rhs,
       amesos2_solver->setB(Teuchos::rcpFromRef(B_view));
       amesos2_solver->setX(Teuchos::rcpFromRef(X_view));
       // do forward solve
-      {
+      if (numProcs > 1) {
         Teuchos::ParameterList amesos2Params;
         amesos2Params.setName("Amesos2");
         Teuchos::ParameterList& solver_params = amesos2Params.sublist(solvername);
@@ -2777,21 +2657,22 @@ int D3Solver<SC,GO,GS>::solve(const std::vector<SC> & rhs,
       }
       #ifdef MATRIX_OUT
       {
-        char filename[250];
-        FILE *fp;
-        sprintf(filename,"B_%d.dat", myPID);
-        fp = fopen(filename,"w");
-        for (int i=0; i<X_view.extent(0); i++) fprintf(fp,"%d %.16e %.16e\n",i,B_view(i,0),X_view(i,0));
-        fclose(fp);
+        printXB("B_", myPID, B_view, X_view);
       }
       #endif
       amesos2_solver->solve();
 
       // copying out (TODO: fix)
-      rhs_sc[0].resize(rowsBSub.size());
-      for (int j=0; j<numRhs; j++) {
-        for (int i=0; i<n1; i++) sol_interior[i+j*n1] = X_view(i,j);
-        for (int i=0; i<n2; i++) rhs_sc[0][i+j*n1] = X_view(n1+i,j);
+      if (numProcs > 1) {
+        rhs_sc[0].resize(rowsBSub.size());
+        for (int j=0; j<numRhs; j++) {
+          for (int i=0; i<n1; i++) sol_interior[i+j*n1] = X_view(i,j);
+          for (int i=0; i<n2; i++) rhs_sc[0][i+j*n1] = X_view(n1+i,j);
+        }
+      } else {
+        for (int j=0; j<numRhs; j++) {
+          for (int i=0; i<n1; i++) sol[i+j*n1] = X_view(i,j);
+        }
       }
     } catch (const std::exception& e) {
       if (msg_level > 0) {
@@ -2821,21 +2702,23 @@ int D3Solver<SC,GO,GS>::solve(const std::vector<SC> & rhs,
       amesos2_solver->solve();
 
       // copying out (TODO: fix)
-      for (int j=0; j<numRhs; j++) {
-        for (int i=0; i<n1; i++) sol_interior[i+j*n1] = X_view(i,j);
+      if (numProcs > 1) {
+        for (int j=0; j<numRhs; j++) {
+          for (int i=0; i<n1; i++) sol_interior[i+j*n1] = X_view(i,j);
+        }
+      } else {
+        for (int j=0; j<numRhs; j++) {
+          for (int i=0; i<n1; i++) sol[i+j*n1] = X_view(i,j);
+        }
       }
     }
     #ifdef MATRIX_OUT
     {
-      char filename[250];
-      sprintf(filename,"sol1_%d.dat", myPID);
-      FILE *fp = fopen(filename,"w");
-      for (int i=0; i<n1; i++) fprintf(fp,"%.16e %.16e\n",rhs_interior[i],sol_interior[i]);
-      fclose(fp);
+      printXB("sol1_", myPID, rhs_interior,sol_interior);
     }
     #endif
     // * update rhs for the Schur solve, b2 -= F*x1
-    {
+    if (n2 > 0) {
       rhs_sc[0].resize(rowsBSub.size());
       UnmanagedScalar2DViewType X1 (&sol_interior[0], n1, numRhs);
       UnmanagedScalar2DViewType B2 (&rhs_sc[0][0],    n2, numRhs);
@@ -2847,138 +2730,116 @@ int D3Solver<SC,GO,GS>::solve(const std::vector<SC> & rhs,
   }
   #ifdef MATRIX_OUT
   {
-    printf("%d: n1=%d n2=%d\n",myPID,n1,n2);
-    char filename[250];
-    sprintf(filename,"rhs_%d.dat", myPID);
-    FILE *fp = fopen(filename,"w");
-    for (int i=0; i<n2; i++) fprintf(fp,"%.16e\n",rhs_sc[0][i]);
-    fclose(fp);
-    sprintf(filename,"X_%d.dat", myPID);
-    fp = fopen(filename,"w");
-    for (int i=0; i<X_view.extent(0); i++) fprintf(fp,"%d %.16e %.16e\n",i,B_view(i,0),X_view(i,0));
-    fclose(fp);
+    printXB("X_", myPID, B_view,X_view);
+    printXB("rhs_", myPID, rhs_sc[0]);
   }
   #endif
 
   // forward solve Schur complement
   //  (solve_schur_complement will communicate original rhs to add to rhs_sc[0])
-  int level = 0;
-  while (level < num_level) {
-    int rval_l = 0;
-    const double startTime = clockIt();
-    if (matching_option == 0 || matching_option == 1) {
-      rval_l = solve_schur_complement(level, rhs);
-    } else {
-      rval_l = solve_schur_complement(level, rhsRe);
+  if (numProcs > 1) {
+    int level = 0;
+    while (level < num_level) {
+      int rval_l = 0;
+      const double startTime = clockIt();
+      if (matching_option == 0 || matching_option == 1) {
+        rval_l = solve_schur_complement(level, rhs);
+      } else {
+        rval_l = solve_schur_complement(level, rhsRe);
+      }
+      // check at each level;
+      if (rval_l != 0) r_val = rval_l;
+      timer_solve[level] += clockIt() - startTime;
+
+      level++;
     }
-    // check at each level;
-    if (rval_l != 0) r_val = rval_l;
-    timer_solve[level] += clockIt() - startTime;
+    r_val = -std::abs(r_val); // making sure non-positive (error-code is negative)
+    Teuchos::reduceAll<int,int>(*comm, Teuchos::REDUCE_MIN, 1, &r_val, &r_val);
+    if (r_val != 0) return r_val;
 
-    level++;
-  }
-  r_val = -std::abs(r_val); // making sure non-positive (error-code is negative)
-  Teuchos::reduceAll<int,int>(*comm, Teuchos::REDUCE_MIN, 1, &r_val, &r_val);
-  if (r_val != 0) return r_val;
-
-  // backward  solve Schur complement
-  //  (at this point, we have the root separator solution)
-  level = num_level - 1;
-  communicate_solution(level, sol, AS_rhs, rhs_send_sep_index, rhs_recv_sep_index,
-                       rhs_send_sep, rhs_recv_sep, my_send_PIDs_sep, my_recv_PIDs_sep, comm);
-  while (level >= 0) {
-    const double startTime = clockIt();
-    backsolve(level);
+    // backward  solve Schur complement
+    //  (at this point, we have the root separator solution)
+    level = num_level - 1;
     communicate_solution(level, sol, AS_rhs, rhs_send_sep_index, rhs_recv_sep_index,
                          rhs_send_sep, rhs_recv_sep, my_send_PIDs_sep, my_recv_PIDs_sep, comm);
-    timer_solve[level] += clockIt() - startTime;
-    level--;
-  }
+    while (level >= 0) {
+      const double startTime = clockIt();
+      backsolve(level);
+      communicate_solution(level, sol, AS_rhs, rhs_send_sep_index, rhs_recv_sep_index,
+                           rhs_send_sep, rhs_recv_sep, my_send_PIDs_sep, my_recv_PIDs_sep, comm);
+      timer_solve[level] += clockIt() - startTime;
+      level--;
+    }
 
-  // Finally, calculate solution in subdomain interior
-  ThrowAssert(true, rowsBSub.size() == rhs_sc[0].size(), "inconsistent sizes");
-  if (supportedInteriorSolver(solvername)) {
-    // === Amesos2 for ShyLU-Basker/PardisoMKL/MUMPS as local solver ===
-    try {
-      // setup sol and rhs
-      Kokkos::resize(X_view, n1+n2, numRhs);
-      Kokkos::resize(B_view, n1+n2, numRhs);
-      for (int j=0; j<numRhs; j++) {
-        for (int i=0; i<n1; i++) B_view(i,j) = sol_interior[i+j*n1];
-        for (int i=0; i<n2; i++) B_view(i+n1,j) = rhs_sc[0][i+j*n2];
+    // Finally, calculate solution in subdomain interior
+    ThrowAssert(true, rowsBSub.size() == rhs_sc[0].size(), "inconsistent sizes");
+    if (supportedInteriorSolver(solvername)) {
+      // === Amesos2 for ShyLU-Basker/PardisoMKL/MUMPS as local solver ===
+      try {
+        // setup sol and rhs
+        Kokkos::resize(X_view, n1+n2, numRhs);
+        Kokkos::resize(B_view, n1+n2, numRhs);
+        for (int j=0; j<numRhs; j++) {
+          for (int i=0; i<n1; i++) B_view(i,j) = sol_interior[i+j*n1];
+          for (int i=0; i<n2; i++) B_view(i+n1,j) = rhs_sc[0][i+j*n2];
+        }
+        amesos2_solver->setB(Teuchos::rcpFromRef(B_view));
+        amesos2_solver->setX(Teuchos::rcpFromRef(X_view));
+
+        #ifdef MATRIX_OUT
+        {
+          printXB("Y_", myPID, B_view, X_view);
+        }
+        #endif
+        // do backward solve
+        {
+          Teuchos::ParameterList amesos2Params;
+          amesos2Params.setName("Amesos2");
+          Teuchos::ParameterList& solver_params = amesos2Params.sublist(solvername);
+          solver_params.set("OnlyForwardSolve", false);
+          solver_params.set("OnlyBackwardSolve", true);
+          amesos2_solver->setParameters(Teuchos::rcpFromRef(amesos2Params));
+        }
+        amesos2_solver->solve();
+
+        // copy back interior solution
+        for (size_t i=0; i<rowsISub.size(); i++) {
+          rhsI[i] = X_view(rowsISub[i], 0);
+        }
+      } catch (const std::exception& e) {
+        if (msg_level > 0) {
+          std::cout << "\n == D3S::Amesos2 backward-solve(" << myPID << ") caught exception from Amesos2 ==\n"
+                    << e.what() << std::endl;
+        }
+        r_val = 1;
       }
-      amesos2_solver->setB(Teuchos::rcpFromRef(B_view));
-      amesos2_solver->setX(Teuchos::rcpFromRef(X_view));
-
+    } else {
+      // === Amesos2 "default" implementation of partial factorization ===
+      // With Amesos2, the interior part of U is I.
+      // * update rhs for the interior solve, b1 -= G*x2
+      // TODO: store G in CRS and call SpMV
+      UnmanagedScalar2DViewType B1 (&sol_interior[0], n1, numRhs);
+      UnmanagedScalar2DViewType X2 (&rhs_sc[0][0], n2, numRhs);
+      KokkosBlas::gemm("N","N",
+                       -1.0, G_view,
+                             X2,
+                        1.0, B1);
       #ifdef MATRIX_OUT
       {
-        char filename[250];
-        FILE *fp;
-        sprintf(filename,"Y_%d.dat", myPID);
-        fp = fopen(filename,"w");
-        for (int i=0; i<X_view.extent(0); i++) fprintf(fp,"%d %.16e %.16e\n",i,B_view(i,0),X_view(i,0));
-        fclose(fp);
+        printXB("solI3_", myPID, rhs_interior,sol_interior);
+        printXB("solB3_", myPID, rhs_sc[0]);
       }
       #endif
-      // do backward solve
-      {
-        Teuchos::ParameterList amesos2Params;
-        amesos2Params.setName("Amesos2");
-        Teuchos::ParameterList& solver_params = amesos2Params.sublist(solvername);
-        solver_params.set("OnlyForwardSolve", false);
-        solver_params.set("OnlyBackwardSolve", true);
-        amesos2_solver->setParameters(Teuchos::rcpFromRef(amesos2Params));
-      }
-      amesos2_solver->solve();
-
       // copy back interior solution
       for (size_t i=0; i<rowsISub.size(); i++) {
-        rhsI[i] = X_view(rowsISub[i], 0);
+        rhsI[i] = sol_interior[i];
       }
-    } catch (const std::exception& e) {
-      if (msg_level > 0) {
-        std::cout << "\n == D3S::Amesos2 backward-solve(" << myPID << ") caught exception from Amesos2 ==\n"
-                  << e.what() << std::endl;
-      }
-      r_val = 1;
     }
-  } else {
-    // === Amesos2 "default" implementation of partial factorization ===
-    // With Amesos2, the interior part of U is I.
-    // * update rhs for the interior solve, b1 -= G*x2
-    // TODO: store G in CRS and call SpMV
-    UnmanagedScalar2DViewType B1 (&sol_interior[0], n1, numRhs);
-    UnmanagedScalar2DViewType X2 (&rhs_sc[0][0], n2, numRhs);
-    KokkosBlas::gemm("N","N",
-                     -1.0, G_view,
-                           X2,
-                      1.0, B1);
+    putSubSol(sol);
     #ifdef MATRIX_OUT
-    {
-      char filename[250];
-      sprintf(filename,"solI3_%d.dat", myPID);
-      FILE *fp = fopen(filename,"w");
-      for (size_t i=0; i<num_rows; i++) fprintf(fp,"%d: %.16e %.16e\n",i,rhs_interior[i],sol_interior[i]);
-      fclose(fp);
-      sprintf(filename,"solB3_%d.dat", myPID);
-      fp = fopen(filename,"w");
-      for (size_t i=0; i<n2; i++) fprintf(fp,"%.16e \n",rhs_sc[0][i]);
-      fclose(fp);
-    }
+    printXB("SOL_", myPID, sol);
     #endif
-    // copy back interior solution
-    for (size_t i=0; i<rowsISub.size(); i++) {
-      rhsI[i] = sol_interior[i];
-    }
   }
-  putSubSol(sol);
-  #ifdef MATRIX_OUT
-  if (myPID == 0) {
-    printf("SOL=[\n");
-    for (size_t i=0; i<sol.size(); i++) printf("%d %e\n",i,sol[i]);
-    printf("];\n");
-  }
-  #endif
 
   if (matching_option == 1) {
     permsolve(permMatching, sol, rhsRe);
@@ -3692,6 +3553,190 @@ inline double D3Solver<SC,GO,GS>::clockIt() const
   return duration;
 }
 
+
+template <typename SC, typename GO, typename GS>
+inline void D3Solver<SC,GO,GS>::printDenseMatrix(const bool sparse_out, const std::string header, const int id,
+                                                 const mv_view_t Mat) const
+{
+  char filename[250];
+  sprintf(filename,"%s%d.dat", header.c_str(),myPID);
+  FILE *fp = fopen(filename,"w");
+  fprintf(fp,"# dense matrix(%lu %lu)\n",Mat.extent(0),Mat.extent(1));
+  for (size_t i = 0; i < Mat.extent(0); i++) {
+    for (size_t j = 0; j < Mat.extent(1); j++) {
+      if (sparse_out) {
+        if (Mat(i,j) != 0.0)
+          fprintf(fp,"%lu %lu %.16e\n",i,j,Mat(i,j));
+      } else {
+        fprintf(fp,"%.16e ",Mat(i,j));
+      }
+    }
+    if (!sparse_out) fprintf(fp,"\n");
+  }
+  if (fp != 0) fclose(fp);
+}
+
+template <typename SC, typename GO, typename GS>
+inline void D3Solver<SC,GO,GS>::printDenseSquareMatrix(const bool sparse_out, const std::string header, const int id,
+                                                       const size_t n, const SC* Mat) const
+{
+  char filename[250];
+  sprintf(filename,"%s%d.dat", header.c_str(),myPID);
+  FILE *fp = fopen(filename,"w");
+  fprintf(fp,"# dense square matrix(%lu %lu)\n",n,n);
+  for (size_t i = 0; i < n; i++) {
+    for (size_t j = 0; j < n; j++) {
+      if (sparse_out) {
+        if (Mat[i+j*n] != 0.0)
+          fprintf(fp,"%lu %lu %.16e\n",i,j,Mat[i+j*n]);
+      } else {
+        fprintf(fp,"%.16e ",Mat[i+j*n]);
+      }
+    }
+    if (!sparse_out) fprintf(fp,"\n");
+  }
+  if (fp != 0) fclose(fp);
+}
+
+template <typename SC, typename GO, typename GS>
+inline void D3Solver<SC,GO,GS>::printXB(const std::string header, const int id,
+                                        const std::vector<SC> &X, const std::vector<SC> &B) const
+{
+  char filename[250];
+  if (id < 0)
+    sprintf(filename,"%s.dat", header.c_str());
+  else
+    sprintf(filename,"%s%d.dat", header.c_str(),myPID);
+  FILE *fp = fopen(filename,"w");
+  for (size_t i=0; i<X.size(); i++) {
+    if (B.size() == X.size())
+      fprintf(fp,"%lu: %.16e %.16e\n",i,X[i],B[i]);
+    else
+      fprintf(fp,"%lu: %.16e\n",i,X[i]);
+  }
+  fclose(fp);
+}
+
+template <typename SC, typename GO, typename GS>
+inline void D3Solver<SC,GO,GS>::printIntVec(const std::string header, const int id,
+                                            const std::vector<int> &X, const std::vector<int> &B) const
+{
+  char filename[250];
+  if (id < 0)
+    sprintf(filename,"%s.dat", header.c_str());
+  else
+    sprintf(filename,"%s%d.dat", header.c_str(),myPID);
+  FILE *fp = fopen(filename,"w");
+  for (size_t i=0; i<X.size(); i++) {
+    if (B.size() == X.size())
+      fprintf(fp,"%lu: %d %d\n",i,X[i],B[i]);
+    else
+      fprintf(fp,"%lu: %d\n",i,X[i]);
+  }
+  fclose(fp);
+}
+
+template <typename SC, typename GO, typename GS>
+inline void D3Solver<SC,GO,GS>::printIntView(const std::string header, const int id,
+                                             const Kokkos::View<int*> &X) const
+{
+  char filename[250];
+  if (id < 0)
+    sprintf(filename,"%s.dat", header.c_str());
+  else
+    sprintf(filename,"%s%d.dat", header.c_str(),myPID);
+  FILE *fp = fopen(filename,"w");
+  for (size_t i=0; i<X.extent(0); i++) {
+    fprintf(fp,"%lu: %d\n",i,X(i));
+  }
+  fclose(fp);
+}
+
+template <typename SC, typename GO, typename GS>
+inline void D3Solver<SC,GO,GS>::printXB(const std::string header, const int id,
+                                        const mv_view_t &X, const mv_view_t &B) const
+{
+  char filename[250];
+  if (id < 0)
+    sprintf(filename,"%s.dat", header.c_str());
+  else
+    sprintf(filename,"%s%d.dat", header.c_str(),myPID);
+  FILE *fp = fopen(filename,"w");
+  for (size_t i=0; i<X.size(); i++) {
+    fprintf(fp,"%lu: ",i);
+    for (size_t j=0; j<X.extent(1); j++) fprintf(fp,"%.16e ",X(i,j));
+    fprintf(fp,", ");
+    for (size_t j=0; j<B.extent(1); j++) fprintf(fp,"%.16e ",B(i,j));
+    fprintf(fp,"\n");
+  }
+  fclose(fp);
+}
+
+
+template <typename SC, typename GO, typename GS>
+inline void D3Solver<SC,GO,GS>::printSparseMatrix(const std::string header, const int id,
+                                                  const rowmap_view_t rowmap, const colind_view_t colind,
+                                                  const values_view_t values) const
+{
+  char filename[250];
+  if (id < 0)
+    sprintf(filename,"%s.dat", header.c_str());
+  else
+    sprintf(filename,"%s%d.dat", header.c_str(),myPID);
+  FILE *fp = fopen(filename,"w");
+  fprintf(fp,"# sparse matrix(%lu, %lu)\n",rowmap.extent(0)-1,colind.extent(0));
+  for (size_t i=0; i<rowmap.extent(0)-1; i++) {
+    for (int k=rowmap(i); k<rowmap(i+1); k++) {
+      fprintf(fp,"%lu %d %.16e\n",1+i,1+colind(k),values(k));
+    }
+  }
+  fclose(fp);
+}
+
+template <typename SC, typename GO, typename GS>
+inline void D3Solver<SC,GO,GS>::printSparseMatrix(const std::string header, const int id,
+                                                  const std::vector<int> &rowmap, const std::vector<int> &colind,
+                                                  const std::vector<SC> &values) const
+{
+  char filename[250];
+  if (id < 0)
+    sprintf(filename,"%s.dat", header.c_str());
+  else
+    sprintf(filename,"%s%d.dat", header.c_str(),myPID);
+  FILE *fp = fopen(filename,"w");
+  if (values.size() > 0)
+    fprintf(fp,"# sparse matrix(%lu, %lu)\n",rowmap.size()-1,colind.size());
+  else
+    fprintf(fp,"# sparse graph(%lu, %lu)\n",rowmap.size()-1,colind.size());
+  for (size_t i=0; i<rowmap.size()-1; i++) {
+    for (int k=rowmap[i]; k<rowmap[i+1]; k++) {
+      if (k+1 < values.size()) 
+        fprintf(fp,"%lu %d %.16e\n",1+i,1+colind[k],values[k]);
+      else
+        fprintf(fp,"%lu %d\n",1+i,1+colind[k]);
+    }
+  }
+  fclose(fp);
+}
+
+template <typename SC, typename GO, typename GS>
+inline void D3Solver<SC,GO,GS>::printGlobalGraph(const std::string header, const int id,
+                                                 const std::vector<GS> &rowmap, const std::vector<GO> &colind) const
+{
+  char filename[250];
+  if (id < 0)
+    sprintf(filename,"%s.dat", header.c_str());
+  else
+    sprintf(filename,"%s%d.dat", header.c_str(),myPID);
+  FILE *fp = fopen(filename,"w");
+  fprintf(fp,"# global sparse graph(%lu, %lu)\n",rowmap.size()-1,colind.size());
+  for (size_t i=0; i<rowmap.size()-1; i++) {
+    for (int k=rowmap[i]; k<rowmap[i+1]; k++) {
+      fprintf(fp,"%lu %lld\n",1+i,(long long)(1+colind[k]));
+    }
+  }
+  fclose(fp);
+}
 
 // ..ETI..
 template class D3Solver<double, int, int>;
