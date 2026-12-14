@@ -1303,6 +1303,8 @@ void D3Solver<SC,GO,GS>::generateSubMatrices(const std::vector<std::vector<int>>
   for (size_t i=1; i<rowGIDs.size(); i++) {
     ThrowAssert(true, rowGIDs[i] > rowGIDs[i-1], "rowGIDs not in ascending order");
   }
+  rowsISub.clear(); // clear interior
+  rowsBSub.clear(); // clear boundary
   int numRows = rowGIDs.size();
   for (int i=0; i<numRows; i++) {
     const int gID = rowGIDs[i];

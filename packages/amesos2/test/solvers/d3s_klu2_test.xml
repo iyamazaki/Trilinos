@@ -1,0 +1,170 @@
+<ParameterList name="test_params">
+  <!-- Any of the test driver's command-line parameters may also be specified here -->
+  <!-- Put to the dir of matrices: wathen120, G2_circuit, hvdc2, amesos2_test_mat0, amesos2_test_mat4, power0 -->
+  <Parameter name="verbosity" type="int" value="3" />
+
+  <ParameterList name="arc130.mtx">
+    <ParameterList name="D3S">
+      <!-- Test Tpetra objects -->
+      <ParameterList name="tpetra">
+	<ParameterList name="run-int-int-p1-default">
+	  <Parameter name="Scalar" type="string" value="double"/>
+	  <Parameter name="LocalOrdinal" type="string" value="int"/>
+	  <Parameter name="GlobalOrdinal" type="string" value="int"/>
+	  <ParameterList name="solver_run_params">
+            <Parameter name="InteriorSolverName"   type="string"  value="KLU2"/>
+            <Parameter name="MessageLevel"         type="int"     value="1"/>
+            <!--
+            <Parameter name="IsContiguous"         type="bool"    value="true"/>
+            <Parameter name="MatchingOption"       type="int"     value="0"/>
+            <Parameter name="DebugLevel"           type="int"     value="1"/>
+            -->
+	  </ParameterList>
+	</ParameterList>
+	<ParameterList name="run-int-int-p2-default">
+	  <Parameter name="Scalar" type="string" value="double"/>
+	  <Parameter name="LocalOrdinal" type="string" value="int"/>
+	  <Parameter name="GlobalOrdinal" type="string" value="int"/>
+	  <ParameterList name="solver_run_params">
+            <Parameter name="InteriorSolverName"   type="string"  value="KLU2"/>
+            <Parameter name="MessageLevel"         type="int"     value="1"/>
+            <!--
+            <Parameter name="IsContiguous"         type="bool"    value="true"/>
+            <Parameter name="MatchingOption"       type="int"     value="0"/>
+            <Parameter name="DebugLevel"           type="int"     value="1"/>
+            -->
+	  </ParameterList>
+	</ParameterList>
+	<ParameterList name="run-int-int-p8-default">
+	  <Parameter name="Scalar" type="string" value="double"/>
+	  <Parameter name="LocalOrdinal" type="string" value="int"/>
+	  <Parameter name="GlobalOrdinal" type="string" value="int"/>
+	  <ParameterList name="solver_run_params">
+              <Parameter name="InteriorSolverName"   type="string"  value="KLU2"/>
+              <Parameter name="MessageLevel"         type="int"     value="1"/>
+              <!--
+              <Parameter name="IsContiguous"         type="bool"    value="true"/>
+              <Parameter name="MatchingOption"       type="int"     value="0"/>
+              <Parameter name="DebugLevel"           type="int"     value="1"/>
+              -->
+	  </ParameterList>
+	</ParameterList>
+
+	<ParameterList name="run-int-long-p1-default">
+	  <Parameter name="Scalar" type="string" value="double"/>
+	  <Parameter name="LocalOrdinal" type="string" value="int"/>
+	  <Parameter name="GlobalOrdinal" type="string" value="long int"/>
+	  <ParameterList name="solver_run_params">
+            <Parameter name="InteriorSolverName"   type="string"  value="KLU2"/>
+            <Parameter name="MessageLevel"         type="int"     value="1"/>
+            <!--
+            <Parameter name="IsContiguous"         type="bool"    value="true"/>
+            <Parameter name="MatchingOption"       type="int"     value="0"/>
+            <Parameter name="DebugLevel"           type="int"     value="1"/>
+            -->
+	  </ParameterList> <!-- end solver_run_params -->
+	</ParameterList> <!-- end run-int-long-p#-default -->
+	<ParameterList name="run-int-long-p2-default">
+	  <Parameter name="Scalar" type="string" value="double"/>
+	  <Parameter name="LocalOrdinal" type="string" value="int"/>
+	  <Parameter name="GlobalOrdinal" type="string" value="long int"/>
+	  <ParameterList name="solver_run_params">
+            <Parameter name="InteriorSolverName"   type="string"  value="KLU2"/>
+            <Parameter name="MessageLevel"         type="int"     value="1"/>
+            <!--
+            <Parameter name="IsContiguous"         type="bool"    value="true"/>
+            <Parameter name="MatchingOption"       type="int"     value="0"/>
+            <Parameter name="DebugLevel"           type="int"     value="1"/>
+            -->
+	  </ParameterList> <!-- end solver_run_params -->
+	</ParameterList> <!-- end run-int-long-p#-default -->
+	<ParameterList name="run-int-long-p4-default">
+	  <Parameter name="Scalar" type="string" value="double"/>
+	  <Parameter name="LocalOrdinal" type="string" value="int"/>
+	  <Parameter name="GlobalOrdinal" type="string" value="long int"/>
+	  <ParameterList name="solver_run_params">
+            <Parameter name="InteriorSolverName"   type="string"  value="KLU2"/>
+            <Parameter name="MessageLevel"         type="int"     value="1"/>
+            <!--
+            <Parameter name="IsContiguous"         type="bool"    value="true"/>
+            <Parameter name="MatchingOption"       type="int"     value="0"/>
+            <Parameter name="DebugLevel"           type="int"     value="1"/>
+            -->
+	  </ParameterList> <!-- end solver_run_params -->
+	</ParameterList> <!-- end run-int-long-p#-default -->
+	<ParameterList name="run-int-long-p8-default">
+	  <Parameter name="Scalar" type="string" value="double"/>
+	  <Parameter name="LocalOrdinal" type="string" value="int"/>
+	  <Parameter name="GlobalOrdinal" type="string" value="long int"/>
+	  <ParameterList name="solver_run_params">
+            <Parameter name="InteriorSolverName"   type="string"  value="KLU2"/>
+            <Parameter name="MessageLevel"         type="int"     value="1"/>
+            <!--
+            <Parameter name="IsContiguous"         type="bool"    value="true"/>
+            <Parameter name="MatchingOption"       type="int"     value="0"/>
+            <Parameter name="DebugLevel"           type="int"     value="1"/>
+            -->
+	  </ParameterList> <!-- end solver_run_params -->
+	</ParameterList> <!-- end run-int-long-p#-default -->
+
+        <ParameterList name="run-int-longlong-p1-default">
+          <Parameter name="Scalar" type="string" value="double"/>
+          <Parameter name="LocalOrdinal" type="string" value="int"/>
+          <Parameter name="GlobalOrdinal" type="string" value="long long int"/>
+	  <ParameterList name="solver_run_params">
+            <Parameter name="InteriorSolverName"   type="string"  value="KLU2"/>
+            <Parameter name="MessageLevel"         type="int"     value="1"/>
+            <!--
+            <Parameter name="IsContiguous"         type="bool"    value="true"/>
+            <Parameter name="MatchingOption"       type="int"     value="0"/>
+            <Parameter name="DebugLevel"           type="int"     value="1"/>
+            -->
+          </ParameterList> <!-- end solver_run_params -->
+        </ParameterList> <!-- end run-int-longlong-p#-default -->
+        <ParameterList name="run-int-longlong-p2-default">
+          <Parameter name="Scalar" type="string" value="double"/>
+          <Parameter name="LocalOrdinal" type="string" value="int"/>
+          <Parameter name="GlobalOrdinal" type="string" value="long long int"/>
+	  <ParameterList name="solver_run_params">
+            <Parameter name="InteriorSolverName"   type="string"  value="KLU2"/>
+            <Parameter name="MessageLevel"         type="int"     value="1"/>
+            <!--
+            <Parameter name="IsContiguous"         type="bool"    value="true"/>
+            <Parameter name="MatchingOption"       type="int"     value="0"/>
+            <Parameter name="DebugLevel"           type="int"     value="1"/>
+            -->
+          </ParameterList> <!-- end solver_run_params -->
+        </ParameterList> <!-- end run-int-longlong-p#-default -->
+        <ParameterList name="run-int-longlong-p4-default">
+          <Parameter name="Scalar" type="string" value="double"/>
+          <Parameter name="LocalOrdinal" type="string" value="int"/>
+          <Parameter name="GlobalOrdinal" type="string" value="long long int"/>
+	  <ParameterList name="solver_run_params">
+            <Parameter name="InteriorSolverName"   type="string"  value="KLU2"/>
+            <Parameter name="MessageLevel"         type="int"     value="1"/>
+            <!--
+            <Parameter name="IsContiguous"         type="bool"    value="true"/>
+            <Parameter name="MatchingOption"       type="int"     value="0"/>
+            <Parameter name="DebugLevel"           type="int"     value="1"/>
+            -->
+          </ParameterList> <!-- end solver_run_params -->
+        </ParameterList> <!-- end run-int-longlong-p#-default -->
+        <ParameterList name="run-int-longlong-p8-default">
+          <Parameter name="Scalar" type="string" value="double"/>
+          <Parameter name="LocalOrdinal" type="string" value="int"/>
+          <Parameter name="GlobalOrdinal" type="string" value="long long int"/>
+	  <ParameterList name="solver_run_params">
+            <Parameter name="InteriorSolverName"   type="string"  value="KLU2"/>
+            <Parameter name="MessageLevel"         type="int"     value="1"/>
+            <!--
+            <Parameter name="IsContiguous"         type="bool"    value="true"/>
+            <Parameter name="MatchingOption"       type="int"     value="0"/>
+            <Parameter name="DebugLevel"           type="int"     value="1"/>
+            -->
+          </ParameterList> <!-- end solver_run_params -->
+        </ParameterList> <!-- end run-int-longlong-p#-default -->
+      </ParameterList> <!-- end tpetra -->
+    </ParameterList> <!-- end D3S -->
+  </ParameterList> <!-- end arc130.mtx -->
+</ParameterList> <!-- end arc130.mtx -->
+

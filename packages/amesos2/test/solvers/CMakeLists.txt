@@ -520,3 +520,52 @@ TRIBITS_ADD_EXECUTABLE_AND_TEST(
   COMM serial mpi
   STANDARD_PASS_OUTPUT
   )
+
+##### D3S Tests ####
+IF (${PACKAGE_NAME}_ENABLE_D3S)
+TRIBITS_COPY_FILES_TO_BINARY_DIR(SolverTestCopyD3SKlu2Files
+  SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}
+  SOURCE_FILES d3s_klu2_test.xml
+  EXEDEPS Solver_Test
+  )
+
+TRIBITS_ADD_TEST(
+  Solver_Test
+  NAME D3S_KLU2_Solver_Test
+  ARGS "--xml-params=d3s_klu2_test.xml --filedir=${CMAKE_CURRENT_BINARY_DIR}/../matrices/ --multiple-solves --refactor --resymbol"
+  STANDARD_PASS_OUTPUT
+  COMM mpi
+  )
+
+IF (${PACKAGE_NAME}_ENABLE_ShyLU_NodeBasker)
+  TRIBITS_COPY_FILES_TO_BINARY_DIR(SolverTestCopyD3SShyLUBaskerFiles
+    SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}
+    SOURCE_FILES d3s_shylubasker_test.xml
+    EXEDEPS Solver_Test
+    )
+
+  TRIBITS_ADD_TEST(
+    Solver_Test
+    NAME D3S_ShyLUBasker_Solver_Test
+    ARGS "--xml-params=d3s_shylubasker_test.xml --filedir=${CMAKE_CURRENT_BINARY_DIR}/../matrices/ --multiple-solves --refactor --resymbol"
+    STANDARD_PASS_OUTPUT
+    COMM mpi
+    )
+ENDIF()
+
+IF (${PACKAGE_NAME}_ENABLE_PARDISO_MKL)
+  TRIBITS_COPY_FILES_TO_BINARY_DIR(SolverTestCopyD3SPardisoFiles
+    SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}
+    SOURCE_FILES d3s_pardiso_test.xml
+    EXEDEPS Solver_Test
+    )
+
+  TRIBITS_ADD_TEST(
+    Solver_Test
+    NAME D3S_PardisoMKL_Solver_Test
+    ARGS "--xml-params=d3s_pardiso_test.xml --filedir=${CMAKE_CURRENT_BINARY_DIR}/../matrices/ --multiple-solves --refactor --resymbol"
+    STANDARD_PASS_OUTPUT
+    COMM mpi
+    )
+ENDIF()
+ENDIF()
